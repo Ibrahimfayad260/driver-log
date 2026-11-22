@@ -593,6 +593,87 @@ legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: 6px; }
     return lines.join("\n");
   }
 
+  // The statement drawn as a white A4-width image, for phones where the page cannot be printed.
+  function statementCanvas() {
+    const a = account(ym()), ids = monthIds();
+    const W = 1240, R = W - 50, rowH = 44, top = 480;
+    const H = top + (ids.length + 2) * rowH + 60;
+    const c = document.createElement("canvas");
+    c.width = W;
+    c.height = H;
+    const g = c.getContext("2d");
+    const font = (size, weight) => (weight || 400) + " " + size + "px Tahoma, 'Geeza Pro', Arial, sans-serif";
+    g.fillStyle = "#ffffff";
+    g.fillRect(0, 0, W, H);
+    g.direction = "rtl";
+    g.textAlign = "right";
+    g.textBaseline = "middle";
+    g.fillStyle = "#000000";
+    g.font = font(40, 700);
+    g.fillText("كشف حساب السواق - " + MONTHS[month] + " " + year, R, 70);
+    g.font = font(28);
+    [["الراتب الشهري", a.fee], ["الخصم", a.deduct], ["مشاوير زيادة", a.extra], ["المستحق للسواق", a.due], ["مدفوع", a.paid], ["المتبقي", Math.max(a.left, 0)]]
+      .forEach(([label, value], i) => {
+        const y = 140 + i * 50;
+        g.font = font(28, i === 3 ? 700 : 400);
+        g.fillText(label, R, y);
+        g.fillText(money(value) + " ريال", R - 380, y);
+      });
+    const cols = [R, R - 330, R - 580, R - 710, R - 840, R - 970];
+    const line = (y) => {
+      g.strokeStyle = "#999999";
+      g.beginPath();
+      g.moveTo(50, y);
+      g.lineTo(R, y);
+      g.stroke();
+    };
+    const row = (cells, y, bold) => {
+      g.font = font(24, bold ? 700 : 400);
+      cells.forEach((text, i) => {
+        let t = String(text);
+        if (i === 5 && g.measureText(t).width > 160) {
+          while (t && g.measureText(t + "…").width > 160) t = t.slice(0, -1);
+          t += "…";
+        }
+        g.fillText(t, cols[i], y);
+      });
+      line(y + rowH / 2);
+    };
+    row(["اليوم", "الحالة", "الخصم", "زيادة", "البديل", "ملاحظة"], top, true);
+    ids.forEach((id, i) => {
+      const d = days[id];
+      const cut = d ? dayDeduction(d, a.rate) : 0;
+      const cell = (v) => (v ? money(v) : "-");
+      g.fillStyle = d ? "#000000" : "#666666";
+      row([fullDate(id), d ? LABELS[d.status] : "بدون تسجيل", cell(cut), cell(d ? num(d.extra) : 0), cell(d ? num(d.alt) : 0), d && d.note ? d.note : ""], top + (i + 1) * rowH);
+    });
+    g.fillStyle = "#000000";
+    row(["الإجمالي", "", money(a.deduct), money(a.extra), money(a.alt), ""], top + (ids.length + 1) * rowH, true);
+    return c;
+  }
+
+  function dataUrlToFile(url, name) {
+    const bin = atob(url.split(",")[1]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new File([bytes], name, { type: "image/png" });
+  }
+
+  // iPhone apps opened from the home screen ignore window.print, so share the statement image instead:
+  // the share sheet offers Print, Save Image and WhatsApp. The file is built synchronously to keep the tap's permission.
+  async function printStatement() {
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (isIOS && navigator.canShare) {
+      const file = dataUrlToFile(statementCanvas().toDataURL("image/png"), "driver-statement-" + ym() + ".png");
+      if (navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: "كشف حساب السواق" }); }
+        catch (err) { if (err.name !== "AbortError") toast("ما قدرت أفتح المشاركة"); }
+        return;
+      }
+    }
+    window.print();
+  }
+
   function fallbackCopy(text) {
     const area = document.createElement("textarea");
     area.value = text;
@@ -736,7 +817,7 @@ legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: 6px; }
     } catch (err) {}
     location.reload();
   });
-  $("printBtn").addEventListener("click", () => window.print());
+  $("printBtn").addEventListener("click", printStatement);
   $("exportBtn").addEventListener("click", exportData);
   $("importBtn").addEventListener("click", () => $("importFile").click());
   $("importFile").addEventListener("change", (e) => {
