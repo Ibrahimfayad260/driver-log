@@ -94,7 +94,12 @@ button { cursor: pointer; }
 .pay { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 .pay input { flex: 1 1 110px; min-width: 0; }
 .actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
-input[type=number], input[type=text], select {
+.advances { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+.advances h3 { font: 700 1rem/1.3 var(--display); margin: 0; }
+.advances li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 2px; }
+.advances li > span { min-width: 0; overflow-wrap: anywhere; }
+.advances .log button { width: auto; color: var(--absent); padding: 6px; }
+input[type=number], input[type=text], input[type=date], select {
   border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; background: var(--bg); width: 100%;
 }
 .log { list-style: none; margin: 12px 0 0; padding: 0; display: grid; }
@@ -147,7 +152,7 @@ legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: 6px; }
     color-scheme: light; padding: 0;
   }
   @page { margin: 12mm; }
-  header, #notice, .column, .pay, .actions, #reportToggle, #toast { display: none !important; }
+  header, #notice, .column, .pay, .actions, .advances button, .advances:not(:has(li)), #reportToggle, #toast { display: none !important; }
   #reportWrap { display: block !important; overflow: visible; }
   .app { display: block; max-width: none; padding: 0; }
   .layout { display: block; }
@@ -204,6 +209,13 @@ legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: 6px; }
     <section class="panel" aria-label="حساب الشهر">
       <h2>حساب الشهر</h2>
       <div class="receipt" id="receipt"></div>
+      <div class="advances">
+        <div class="reportbar">
+          <h3>السلف</h3>
+          <button class="btn" id="advanceOpen" type="button">سجّل سلفة</button>
+        </div>
+        <ul class="log" id="advanceList"></ul>
+      </div>
       <div class="pay">
         <input type="number" id="payAmount" min="0" step="any" inputmode="decimal" aria-label="مبلغ الدفعة بالريال" placeholder="المبلغ">
         <button class="btn primary" id="payBtn" type="button">سجّل دفعة</button>
@@ -263,6 +275,27 @@ legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: 6px; }
           <button class="btn" id="dayCancel" type="button">إلغاء</button>
           <button class="btn primary" type="submit">احفظ</button>
         </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="advanceDialog">
+    <form id="advanceForm" method="dialog">
+      <h2>سلفة للسواق</h2>
+      <div class="two">
+        <label class="field">المبلغ (ريال)
+          <input type="number" id="advanceAmount" min="0.01" step="any" inputmode="decimal" required>
+        </label>
+        <label class="field">التاريخ
+          <input type="date" id="advanceDate" required>
+        </label>
+      </div>
+      <label class="field">ملاحظة
+        <input type="text" id="advanceNote" maxlength="140" placeholder="مثال: سلفة من الراتب">
+      </label>
+      <div class="foot">
+        <button class="btn" id="advanceCancel" type="button">إلغاء</button>
+        <button class="btn primary" type="submit">احفظ</button>
       </div>
     </form>
   </dialog>
@@ -348,6 +381,8 @@ legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: 6px; }
     const fee = typeof m.fee === "number" ? m.fee : settings.fee;
     const rate = fee / (settings.divisor || 30);
     const out = { fee, rate, absent: 0, oneway: 0, off: 0, alt: 0, altMissed: 0, extra: 0, paid: num(m.paid) };
+    out.advances = Array.isArray(m.advances) ? m.advances : [];
+    out.advance = out.advances.reduce((sum, v) => sum + num(v.amount), 0);
     Object.keys(days).filter((id) => id.startsWith(key)).forEach((id) => {
       const d = days[id];
       if (d.status === "absent" || d.status === "oneway" || d.status === "off") out[d.status]++;
@@ -358,7 +393,7 @@ legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: 6px; }
     const raw = settings.method === "actual" ? out.altMissed : (out.absent + out.oneway) * rate;
     out.deduct = Math.min(raw, fee);
     out.due = fee - out.deduct + out.extra;
-    out.left = out.due - out.paid;
+    out.left = out.due - out.advance - out.paid;
     return out;
   }
 
@@ -411,8 +446,9 @@ legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: 6px; }
     }
     if (a.extra) addRow(box, "مشاوير زيادة", "+ " + money(a.extra), "plus");
     addRow(box, "المستحق للسواق", money(a.due) + " ريال", "total");
-    if (a.paid) {
-      addRow(box, "مدفوع", money(a.paid) + " ريال", "quiet");
+    if (a.paid || a.advance) {
+      if (a.advance) addRow(box, "سلف", "− " + money(a.advance), "minus");
+      if (a.paid) addRow(box, "مدفوع", money(a.paid) + " ريال", "quiet");
       if (a.left > 0.004) addRow(box, "المتبقي", money(a.left) + " ريال", "quiet");
       else if (a.left < -0.004) addRow(box, "دفعت زيادة", money(-a.left) + " ريال", "quiet");
       else {
@@ -424,7 +460,7 @@ legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: 6px; }
       }
     }
     if (a.alt) addRow(box, "صرفت على البديل", money(a.alt) + " ريال", "quiet");
-    addRow(box, "تكلفة نقلك هذا الشهر", money(a.paid > a.due ? a.paid + a.alt : a.due + a.alt) + " ريال", "quiet");
+    addRow(box, "تكلفة نقلك هذا الشهر", money(Math.max(a.paid + a.advance, a.due) + a.alt) + " ريال", "quiet");
     $("clearPay").hidden = !a.paid;
     $("payAmount").placeholder = a.left > 0 ? money(a.left) : "المبلغ";
   }
@@ -458,6 +494,20 @@ legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: 6px; }
       }
       b.addEventListener("click", () => openDay(id));
       li.appendChild(b);
+      list.appendChild(li);
+    });
+  }
+
+  function renderAdvances() {
+    const list = $("advanceList");
+    list.textContent = "";
+    account(ym()).advances.forEach((v, i) => {
+      const li = document.createElement("li"), text = document.createElement("span"), del = document.createElement("button");
+      text.textContent = money(num(v.amount)) + " ريال · " + fullDate(v.date) + (v.note ? " · " + v.note : "");
+      del.type = "button";
+      del.textContent = "حذف";
+      del.addEventListener("click", () => deleteAdvance(i));
+      li.append(text, del);
       list.appendChild(li);
     });
   }
@@ -506,7 +556,7 @@ legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: 6px; }
     $("totalAlt").textContent = money(a.alt);
   }
 
-  function render() { renderGrid(); renderReceipt(); renderLog(); renderReport(); }
+  function render() { renderGrid(); renderReceipt(); renderLog(); renderReport(); renderAdvances(); }
 
   function syncAltField() {
     const s = document.querySelector('input[name=status]:checked');
@@ -557,15 +607,53 @@ legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: 6px; }
     if (!amount) return toast("اكتب مبلغ الدفعة");
     try {
       // The fee is stored so a later fee change does not rewrite this month.
-      await db.doc("months/" + ym()).set({ paid: a.paid + amount, fee: a.fee, paidOn: todayId });
+      await db.doc("months/" + ym()).set({ ...months[ym()], paid: a.paid + amount, fee: a.fee, paidOn: todayId });
       $("payAmount").value = "";
       toast("انسجلت الدفعة");
     } catch (err) { toast("ما انحفظت، جرّب مرة ثانية"); }
   }
 
   async function clearPayments() {
-    try { await db.doc("months/" + ym()).delete(); toast("انمسحت الدفعات"); }
-    catch (err) { toast("ما انمسحت، جرّب مرة ثانية"); }
+    const { advances } = account(ym());
+    try {
+      if (advances.length) await db.doc("months/" + ym()).set({ advances });
+      else await db.doc("months/" + ym()).delete();
+      toast("انمسحت الدفعات");
+    } catch (err) { toast("ما انمسحت، جرّب مرة ثانية"); }
+  }
+
+  function openAdvance() {
+    if (!db || readOnly) return toast("ما يمكن الحفظ حاليًا");
+    const ids = monthIds();
+    $("advanceForm").reset();
+    $("advanceDate").min = ids[0];
+    $("advanceDate").max = ids[ids.length - 1];
+    $("advanceDate").value = ids.includes(todayId) ? todayId : ids[0];
+    $("advanceDialog").showModal();
+  }
+
+  async function saveAdvance(e) {
+    e.preventDefault();
+    const amount = num($("advanceAmount").value), date = $("advanceDate").value;
+    if (!amount) return toast("اكتب مبلغ السلفة");
+    // iPhone's date picker can ignore min and max.
+    if (!monthIds().includes(date)) return toast("اختر تاريخ من نفس الشهر");
+    const advances = [...account(ym()).advances, { amount, date, note: $("advanceNote").value.trim() }];
+    advances.sort((x, y) => x.date.localeCompare(y.date));
+    $("advanceDialog").close();
+    try {
+      await db.doc("months/" + ym()).set({ ...months[ym()], advances });
+      toast("انسجلت السلفة");
+    } catch (err) { toast("ما انحفظت، جرّب مرة ثانية"); }
+  }
+
+  async function deleteAdvance(index) {
+    if (!confirm("تحذف هذه السلفة؟")) return;
+    const advances = account(ym()).advances.filter((v, i) => i !== index);
+    try {
+      await db.doc("months/" + ym()).set({ ...months[ym()], advances });
+      toast("انحذفت السلفة");
+    } catch (err) { toast("ما انحذفت، جرّب مرة ثانية"); }
   }
 
   function statement() {
@@ -576,7 +664,9 @@ legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: 6px; }
     if (a.deduct) lines.push("الخصم: " + money(a.deduct) + " ريال");
     if (a.extra) lines.push("مشاوير زيادة: " + money(a.extra) + " ريال");
     lines.push("المستحق: " + money(a.due) + " ريال");
-    if (a.paid) lines.push("مدفوع: " + money(a.paid) + " ريال", "المتبقي: " + money(Math.max(a.left, 0)) + " ريال");
+    a.advances.forEach((v) => lines.push("سلفة " + fullDate(v.date) + ": " + money(num(v.amount)) + " ريال" + (v.note ? "، " + v.note : "")));
+    if (a.paid) lines.push("مدفوع: " + money(a.paid) + " ريال");
+    if (a.paid || a.advance) lines.push("المتبقي: " + money(Math.max(a.left, 0)) + " ريال");
     lines.push("", "التفاصيل:");
     monthIds().forEach((id) => {
       const d = days[id];
@@ -596,8 +686,8 @@ legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: 6px; }
   // The statement drawn as a white A4-width image, for phones where the page cannot be printed.
   function statementCanvas() {
     const a = account(ym()), ids = monthIds();
-    const W = 1240, R = W - 50, rowH = 44, top = 480;
-    const H = top + (ids.length + 2) * rowH + 60;
+    const W = 1240, R = W - 50, rowH = 44, top = 530;
+    const H = top + (ids.length + 2) * rowH + 60 + (a.advances.length ? (a.advances.length + 1) * rowH : 0);
     const c = document.createElement("canvas");
     c.width = W;
     c.height = H;
@@ -612,7 +702,7 @@ legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: 6px; }
     g.font = font(40, 700);
     g.fillText("كشف حساب السواق - " + MONTHS[month] + " " + year, R, 70);
     g.font = font(28);
-    [["الراتب الشهري", a.fee], ["الخصم", a.deduct], ["مشاوير زيادة", a.extra], ["المستحق للسواق", a.due], ["مدفوع", a.paid], ["المتبقي", Math.max(a.left, 0)]]
+    [["الراتب الشهري", a.fee], ["الخصم", a.deduct], ["مشاوير زيادة", a.extra], ["المستحق للسواق", a.due], ["سلف", a.advance], ["مدفوع", a.paid], ["المتبقي", Math.max(a.left, 0)]]
       .forEach(([label, value], i) => {
         const y = 140 + i * 50;
         g.font = font(28, i === 3 ? 700 : 400);
@@ -649,6 +739,18 @@ legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: 6px; }
     });
     g.fillStyle = "#000000";
     row(["الإجمالي", "", money(a.deduct), money(a.extra), money(a.alt), ""], top + (ids.length + 1) * rowH, true);
+    if (a.advances.length) {
+      let y = top + (ids.length + 2) * rowH + 30;
+      g.font = font(28, 700);
+      g.fillText("السلف", R, y);
+      g.font = font(24);
+      a.advances.forEach((v) => {
+        y += rowH;
+        const t = fullDate(v.date) + ": " + money(num(v.amount)) + " ريال" + (v.note ? " - " + v.note : "");
+        g.fillText(t, R, y, R - 50);
+        line(y + rowH / 2);
+      });
+    }
     return c;
   }
 
@@ -817,6 +919,9 @@ legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: 6px; }
     } catch (err) {}
     location.reload();
   });
+  $("advanceOpen").addEventListener("click", openAdvance);
+  $("advanceForm").addEventListener("submit", saveAdvance);
+  $("advanceCancel").addEventListener("click", () => $("advanceDialog").close());
   $("printBtn").addEventListener("click", printStatement);
   $("exportBtn").addEventListener("click", exportData);
   $("importBtn").addEventListener("click", () => $("importFile").click());
